@@ -1,0 +1,64 @@
+# FinOps Cloud Janitor
+
+Plantilla reutilizable de Terraform para inventariar y limpiar recursos AWS ociosos, con controles de opt-out, dry-run, bitacora DynamoDB y reporte ejecutivo por SMTP.
+
+## Recursos auditados
+
+- Volumenes EBS en estado `available` cuya antiguedad supera `unattached_volume_min_age_days`.
+- Snapshots propios con mas antiguedad que `snapshot_retention_days`, excluyendo los referenciados por AMI registradas.
+- Elastic IP sin asociacion.
+
+La API de EC2 no ofrece la fecha de desacoplamiento de un volumen. La primera version aproxima el tiempo sin uso con `CreateTime`; por ello, el umbral no demuestra cuanto tiempo lleva desacoplado. Si se requiere esa precision, habra que incorporar eventos de CloudTrail y mantener estado historico.
+
+## Controles de seguridad
+
+- `dry_run = true` por defecto. En ese modo se registran y notifican acciones simuladas, sin ejecutar borrados ni liberar direcciones.
+- Una etiqueta con `opt_out_tag_key` y valor igual a `opt_out_tag_value` excluye el recurso. Valor predeterminado: `CloudJanitor=true`.
+- La politica IAM limita acciones de escritura a los verbos de limpieza, DynamoDB, logs y lectura de un unico secreto SMTP. Las acciones `Describe` de EC2 requieren `Resource = "*"` en IAM.
+- El rol de Scheduler solo puede invocar esta funcion Lambda.
+- Los eventos por recurso tienen TTL de 90 dias. El item `SUMMARY/LIFETIME` conserva el ahorro mensual estimado realizado acumulado y no expira.
+- Los snapshots referenciados por AMI propias se excluyen. La limpieza de snapshots y volumenes aun puede ser irreversible; validar primero en dry-run y usar opt-out donde corresponda.
+
+## Estructura
+
+```text
+.
+|-- iam.tf
+|-- main.tf
+|-- outputs.tf
+|-- variables.tf
+|-- versions.tf
+|-- terraform.tfvars.example
+`-- lambda/
+    `-- handler.py
+```
+
+## Configuracion
+
+1. Crear previamente un secreto de Secrets Manager con este formato JSON:
+
+   ```json
+   {"username":"smtp-user","password":"smtp-password"}
+   ```
+
+2. Copiar `terraform.tfvars.example` a `terraform.tfvars` y completar region, zona horaria, SMTP, destinatarios y ARN del secreto. Ajustar los precios mensuales por GB segun region y tipo de almacenamiento; son estimaciones, no una consulta a AWS Pricing.
+3. Mantener `dry_run = true` durante la validacion inicial. Confirmar los recursos y estimaciones en el correo antes de habilitar eliminaciones con `dry_run = false`.
+4. Verificar que la identidad que despliega Terraform pueda crear IAM, Lambda, DynamoDB, CloudWatch Logs y EventBridge Scheduler. La lectura del secreto SMTP la realiza el rol de ejecucion Lambda.
+
+## Despliegue
+
+Desde la raiz del proyecto:
+
+```sh
+terraform init
+terraform fmt -check -recursive
+terraform validate
+terraform plan -var-file=terraform.tfvars
+terraform apply -var-file=terraform.tfvars
+```
+
+El Scheduler se ejecuta diariamente a las 23:00 segun `schedule_timezone` (UTC por defecto). `schedule_enabled` permite desplegarlo deshabilitado durante la preparacion.
+
+## Ahorro reportado
+
+El reporte distingue ahorro mensual potencial detectado, ahorro estimado de recursos efectivamente eliminados/liberados en la ejecucion y acumulado realizado. Las tarifas se proporcionan como variables y deben mantenerse actualizadas. Las cifras no prorratean el mes ni sustituyen el calculo de Cost Explorer.

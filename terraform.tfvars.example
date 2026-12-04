@@ -1,0 +1,20 @@
+aws_region       = "us-east-1"
+environment      = "production"
+schedule_timezone = "America/Argentina/Buenos_Aires"
+dry_run          = true
+
+smtp_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:finops/smtp-example"
+smtp_host       = "smtp.example.com"
+smtp_port       = 587
+smtp_from       = "finops@example.com"
+smtp_recipients = ["cloud-operations@example.com"]
+
+unattached_volume_min_age_days = 30
+snapshot_retention_days        = 30
+opt_out_tag_key                = "CloudJanitor"
+opt_out_tag_value              = "true"
+
+# Adjust these estimates for the deployment region and current pricing.
+monthly_ebs_volume_usd_per_gb   = 0.08
+monthly_ebs_snapshot_usd_per_gb = 0.05
+monthly_elastic_ip_usd          = 3.60
