@@ -100,13 +100,18 @@ def _discover_candidates():
         for snapshot in page.get("Snapshots", []):
             if now - snapshot["StartTime"] < snapshot_age or snapshot["SnapshotId"] in ami_snapshot_ids:
                 continue
+            stored_gb = snapshot.get("FullSnapshotSizeInBytes", 0) / (1024 ** 3)
             candidates.append({
                 "id": snapshot["SnapshotId"],
                 "type": "EBS_SNAPSHOT",
                 "action": "DELETE_SNAPSHOT",
                 "tags": snapshot.get("Tags", []),
-                "savings": snapshot.get("VolumeSize", 0) * snapshot_rate,
-                "details": {"size_gb": snapshot.get("VolumeSize"), "start_time": snapshot["StartTime"]},
+                "savings": stored_gb * snapshot_rate,
+                "details": {
+                    "full_snapshot_size_bytes": snapshot.get("FullSnapshotSizeInBytes"),
+                    "estimated_gb": stored_gb,
+                    "start_time": snapshot["StartTime"],
+                },
             })
 
     for page in ec2.get_paginator("describe_addresses").paginate():

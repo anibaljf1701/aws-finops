@@ -45,8 +45,20 @@ class HandlerTests(unittest.TestCase):
                 {"Ebs": {"SnapshotId": "snap-in-ami"}},
             ]}]}],
             "describe_snapshots": [{"Snapshots": [
-                {"SnapshotId": "snap-old", "StartTime": now - timedelta(days=31), "VolumeSize": 20, "Tags": []},
-                {"SnapshotId": "snap-in-ami", "StartTime": now - timedelta(days=60), "VolumeSize": 20, "Tags": []},
+                {
+                    "SnapshotId": "snap-old",
+                    "StartTime": now - timedelta(days=31),
+                    "VolumeSize": 100,
+                    "FullSnapshotSizeInBytes": 2 * (1024 ** 3),
+                    "Tags": [],
+                },
+                {
+                    "SnapshotId": "snap-in-ami",
+                    "StartTime": now - timedelta(days=60),
+                    "VolumeSize": 20,
+                    "FullSnapshotSizeInBytes": 20 * (1024 ** 3),
+                    "Tags": [],
+                },
             ]}],
             "describe_addresses": [{"Addresses": [
                 {"AllocationId": "eipalloc-free", "PublicIp": "192.0.2.10", "Tags": []},
@@ -70,6 +82,9 @@ class HandlerTests(unittest.TestCase):
 
         candidate_ids = {candidate["id"] for candidate in candidates}
         self.assertEqual(candidate_ids, {"vol-old", "snap-old", "eipalloc-free"})
+        snapshot_candidate = next(candidate for candidate in candidates if candidate["id"] == "snap-old")
+        self.assertAlmostEqual(snapshot_candidate["savings"], 0.1)
+        self.assertEqual(snapshot_candidate["details"]["estimated_gb"], 2)
 
     def test_lambda_dry_run_audits_simulation_without_deleting(self):
         candidate = {

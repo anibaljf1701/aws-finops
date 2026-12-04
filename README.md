@@ -62,4 +62,4 @@ El Scheduler se ejecuta diariamente a las 23:00 segun `schedule_timezone` (UTC p
 
 ## Ahorro reportado
 
-El reporte distingue ahorro mensual potencial detectado, ahorro estimado de recursos efectivamente eliminados/liberados en la ejecucion y acumulado realizado. Las tarifas se proporcionan como variables y deben mantenerse actualizadas. Las cifras no prorratean el mes ni sustituyen el calculo de Cost Explorer.
+El reporte distingue ahorro mensual potencial detectado, ahorro estimado de recursos efectivamente eliminados/liberados en la ejecucion y acumulado realizado. Para snapshots, usa `FullSnapshotSizeInBytes` de EC2 en lugar del tamano aprovisionado del volumen (`VolumeSize`). Esa cifra multiplicada por la tarifa por GB-mes es una estimacion bruta superior, no ahorro garantizado: los snapshots son incrementales y pueden compartir bloques con otros snapshots, por lo que eliminar uno no necesariamente libera todos sus datos. Las tarifas se proporcionan como variables y deben mantenerse actualizadas. Las cifras no prorratean el mes ni sustituyen el calculo de Cost Explorer.
