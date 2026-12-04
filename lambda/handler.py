@@ -145,6 +145,14 @@ def _apply(candidate, dry_run):
 
 
 def _send_report(report):
+    host = os.environ["SMTP_HOST"]
+    port = int(os.getenv("SMTP_PORT", "587"))
+    use_starttls = _env_bool("SMTP_USE_STARTTLS", True)
+    if port == 465 and use_starttls:
+        raise ValueError("SMTP port 465 requires implicit TLS with SMTP_USE_STARTTLS=false")
+    if port != 465 and not use_starttls:
+        raise ValueError("SMTP_USE_STARTTLS must be true unless using implicit TLS on port 465")
+
     secret_value = secrets.get_secret_value(SecretId=os.environ["SMTP_SECRET_ARN"])
     credentials = json.loads(secret_value["SecretString"])
     message = EmailMessage()
@@ -167,9 +175,7 @@ def _send_report(report):
         + ("\n".join(report["lines"]) if report["lines"] else "No se detectaron recursos elegibles.")
     )
 
-    host = os.environ["SMTP_HOST"]
-    port = int(os.getenv("SMTP_PORT", "587"))
-    if port == 465 and not _env_bool("SMTP_USE_STARTTLS", True):
+    if port == 465:
         with smtplib.SMTP_SSL(host, port, context=ssl.create_default_context()) as server:
             server.login(credentials["username"], credentials["password"])
             server.send_message(message)
@@ -177,9 +183,8 @@ def _send_report(report):
 
     with smtplib.SMTP(host, port) as server:
         server.ehlo()
-        if _env_bool("SMTP_USE_STARTTLS", True):
-            server.starttls(context=ssl.create_default_context())
-            server.ehlo()
+        server.starttls(context=ssl.create_default_context())
+        server.ehlo()
         server.login(credentials["username"], credentials["password"])
         server.send_message(message)
 

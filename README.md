@@ -18,6 +18,7 @@ Para esta version, la antiguedad de un volumen EBS se mide desde su fecha de cre
 - El rol de Scheduler solo puede invocar esta funcion Lambda.
 - Los eventos por recurso tienen TTL de 90 dias. El item `SUMMARY/LIFETIME` conserva el ahorro mensual estimado realizado acumulado y no expira.
 - Los snapshots referenciados por AMI propias se excluyen. La limpieza de snapshots y volumenes aun puede ser irreversible; validar primero en dry-run y usar opt-out donde corresponda.
+- SMTP requiere transporte cifrado: el puerto 465 usa TLS implicito con `smtp_use_starttls = false`; cualquier otro puerto debe usar STARTTLS con `smtp_use_starttls = true`. El handler rechaza configuraciones incompatibles antes de conectarse y nunca reintenta autenticacion en texto claro.
 
 ## Estructura
 
@@ -41,7 +42,7 @@ Para esta version, la antiguedad de un volumen EBS se mide desde su fecha de cre
    {"username":"smtp-user","password":"smtp-password"}
    ```
 
-2. Copiar `terraform.tfvars.example` a `terraform.tfvars` y completar region, zona horaria, SMTP, destinatarios y ARN del secreto. Ajustar los precios mensuales por GB segun region y tipo de almacenamiento; son estimaciones, no una consulta a AWS Pricing.
+2. Copiar `terraform.tfvars.example` a `terraform.tfvars` y completar region, zona horaria, SMTP, destinatarios y ARN del secreto. Para SMTP implicito TLS en puerto 465, configurar `smtp_use_starttls = false`; en otros puertos compatibles con STARTTLS, dejarlo en `true`. Ajustar los precios mensuales por GB segun region y tipo de almacenamiento; son estimaciones, no una consulta a AWS Pricing.
 3. Mantener `dry_run = true` durante la validacion inicial. Confirmar los recursos y estimaciones en el correo antes de habilitar eliminaciones con `dry_run = false`.
 4. Verificar que la identidad que despliega Terraform pueda crear IAM, Lambda, DynamoDB, CloudWatch Logs y EventBridge Scheduler. La lectura del secreto SMTP la realiza el rol de ejecucion Lambda.
 

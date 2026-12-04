@@ -6,6 +6,7 @@ dry_run          = true
 smtp_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:finops/smtp-example"
 smtp_host       = "smtp.example.com"
 smtp_port       = 587
+smtp_use_starttls = true
 smtp_from       = "finops@example.com"
 smtp_recipients = ["cloud-operations@example.com"]
 

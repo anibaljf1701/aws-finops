@@ -3,7 +3,7 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lambda"))
@@ -118,6 +118,82 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(report["simulated"], 1)
         self.assertEqual(report["deleted"], 0)
         self.assertEqual(report["realized_monthly_savings"], 0.0)
+
+    def test_smtp_starttls_is_started_before_authentication(self):
+        server = Mock()
+        server.__enter__ = Mock(return_value=server)
+        server.__exit__ = Mock(return_value=False)
+        with patch.dict(os.environ, {
+            "SMTP_HOST": "smtp.example.com",
+            "SMTP_PORT": "587",
+            "SMTP_USE_STARTTLS": "true",
+            "SMTP_SECRET_ARN": "secret-arn",
+            "SMTP_FROM": "finops@example.com",
+            "SMTP_RECIPIENTS": "ops@example.com",
+        }), patch.object(handler.secrets, "get_secret_value", return_value={
+            "SecretString": '{"username":"user","password":"password"}'
+        }), patch.object(handler.smtplib, "SMTP", return_value=server), \
+                patch.object(handler.ssl, "create_default_context") as tls_context:
+            handler._send_report({"run_date": "now", "dry_run": True, "detected": 0,
+                                  "simulated": 0, "deleted": 0, "failed": 0,
+                                  "potential_monthly_savings": 0, "realized_monthly_savings": 0,
+                                  "lifetime_realized_monthly_savings": 0, "lines": []})
+
+        self.assertLess(
+            server.method_calls.index(call.starttls(context=tls_context.return_value)),
+            server.method_calls.index(call.login("user", "password")),
+        )
+        server.starttls.assert_called_once_with(context=tls_context.return_value)
+        server.login.assert_called_once_with("user", "password")
+
+    def test_smtp_implicit_tls_uses_ssl_before_authentication(self):
+        server = Mock()
+        server.__enter__ = Mock(return_value=server)
+        server.__exit__ = Mock(return_value=False)
+        with patch.dict(os.environ, {
+            "SMTP_HOST": "smtp.example.com",
+            "SMTP_PORT": "465",
+            "SMTP_USE_STARTTLS": "false",
+            "SMTP_SECRET_ARN": "secret-arn",
+            "SMTP_FROM": "finops@example.com",
+            "SMTP_RECIPIENTS": "ops@example.com",
+        }), patch.object(handler.secrets, "get_secret_value", return_value={
+            "SecretString": '{"username":"user","password":"password"}'
+        }), patch.object(handler.smtplib, "SMTP_SSL", return_value=server) as smtp_ssl, \
+                patch.object(handler.ssl, "create_default_context") as tls_context:
+            handler._send_report({"run_date": "now", "dry_run": True, "detected": 0,
+                                  "simulated": 0, "deleted": 0, "failed": 0,
+                                  "potential_monthly_savings": 0, "realized_monthly_savings": 0,
+                                  "lifetime_realized_monthly_savings": 0, "lines": []})
+
+        server.login.assert_called_once_with("user", "password")
+        smtp_ssl.assert_called_once_with(
+            "smtp.example.com", 465, context=tls_context.return_value
+        )
+
+    def test_smtp_rejects_plaintext_configuration_before_connecting(self):
+        with patch.dict(os.environ, {
+            "SMTP_HOST": "smtp.example.com",
+            "SMTP_PORT": "587",
+            "SMTP_USE_STARTTLS": "false",
+        }), patch.object(handler.smtplib, "SMTP") as smtp, \
+                patch.object(handler.secrets, "get_secret_value") as get_secret:
+            with self.assertRaisesRegex(ValueError, "must be true"):
+                handler._send_report({})
+
+        smtp.assert_not_called()
+        get_secret.assert_not_called()
+
+    def test_smtp_rejects_starttls_on_implicit_tls_port(self):
+        with patch.dict(os.environ, {
+            "SMTP_HOST": "smtp.example.com",
+            "SMTP_PORT": "465",
+            "SMTP_USE_STARTTLS": "true",
+        }), patch.object(handler.smtplib, "SMTP_SSL") as smtp_ssl:
+            with self.assertRaisesRegex(ValueError, "requires implicit TLS"):
+                handler._send_report({})
+
+        smtp_ssl.assert_not_called()
 
 
 if __name__ == "__main__":

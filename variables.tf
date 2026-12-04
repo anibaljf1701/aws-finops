@@ -103,7 +103,7 @@ variable "smtp_port" {
 }
 
 variable "smtp_use_starttls" {
-  description = "Start TLS on the SMTP connection before authentication."
+  description = "Use STARTTLS before authentication. Must be true except for implicit TLS on port 465, where it must be false."
   type        = bool
   default     = true
 }
