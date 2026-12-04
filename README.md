@@ -8,7 +8,7 @@ Plantilla reutilizable de Terraform para inventariar y limpiar recursos AWS ocio
 - Snapshots propios con mas antiguedad que `snapshot_retention_days`, excluyendo los referenciados por AMI registradas.
 - Elastic IP sin asociacion.
 
-La API de EC2 no ofrece la fecha de desacoplamiento de un volumen. La primera version aproxima el tiempo sin uso con `CreateTime`; por ello, el umbral no demuestra cuanto tiempo lleva desacoplado. Si se requiere esa precision, habra que incorporar eventos de CloudTrail y mantener estado historico.
+Para esta version, la antiguedad de un volumen EBS se mide desde su fecha de creacion (`CreateTime`). Solo se considera candidato cuando esta en estado `available` y supera `unattached_volume_min_age_days`. Esta regla no representa el tiempo transcurrido desde su desacoplamiento: un volumen creado hace tiempo y desacoplado recientemente puede ser candidato. La API de EC2 no expone directamente la fecha de desacoplamiento; si mas adelante se requiere ese dato, habra que incorporar eventos de CloudTrail y mantener estado historico.
 
 ## Controles de seguridad
 
@@ -50,6 +50,7 @@ La API de EC2 no ofrece la fecha de desacoplamiento de un volumen. La primera ve
 Desde la raiz del proyecto:
 
 ```sh
+python -m unittest discover -s tests -v
 terraform init
 terraform fmt -check -recursive
 terraform validate

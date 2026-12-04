@@ -1,0 +1,109 @@
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lambda"))
+import handler
+
+
+class HandlerTests(unittest.TestCase):
+    def test_opt_out_matches_configured_tag_and_value_case_insensitively(self):
+        with patch.dict(os.environ, {"OPT_OUT_TAG_KEY": "Janitor", "OPT_OUT_TAG_VALUE": "skip"}):
+            self.assertTrue(handler._opted_out([{"Key": "Janitor", "Value": "SKIP"}]))
+            self.assertFalse(handler._opted_out([{"Key": "Janitor", "Value": "keep"}]))
+
+    def test_dry_run_does_not_call_destructive_ec2_api(self):
+        candidate = {"id": "vol-123", "action": "DELETE_VOLUME"}
+
+        with patch.object(handler.ec2, "delete_volume") as delete_volume:
+            status = handler._apply(candidate, dry_run=True)
+
+        self.assertEqual(status, "SIMULATED")
+        delete_volume.assert_not_called()
+
+    def test_live_volume_cleanup_calls_delete_volume(self):
+        candidate = {"id": "vol-123", "action": "DELETE_VOLUME"}
+
+        with patch.object(handler.ec2, "delete_volume") as delete_volume:
+            status = handler._apply(candidate, dry_run=False)
+
+        self.assertEqual(status, "DELETED")
+        delete_volume.assert_called_once_with(VolumeId="vol-123")
+
+    def test_discovery_uses_creation_age_and_excludes_ami_snapshots(self):
+        now = datetime.now(timezone.utc)
+        pages = {
+            "describe_volumes": [{"Volumes": [
+                {"VolumeId": "vol-old", "CreateTime": now - timedelta(days=31), "Size": 10, "Tags": []},
+                {"VolumeId": "vol-new", "CreateTime": now - timedelta(days=29), "Size": 10, "Tags": []},
+            ]}],
+            "describe_images": [{"Images": [{"BlockDeviceMappings": [
+                {"Ebs": {"SnapshotId": "snap-in-ami"}},
+            ]}]}],
+            "describe_snapshots": [{"Snapshots": [
+                {"SnapshotId": "snap-old", "StartTime": now - timedelta(days=31), "VolumeSize": 20, "Tags": []},
+                {"SnapshotId": "snap-in-ami", "StartTime": now - timedelta(days=60), "VolumeSize": 20, "Tags": []},
+            ]}],
+            "describe_addresses": [{"Addresses": [
+                {"AllocationId": "eipalloc-free", "PublicIp": "192.0.2.10", "Tags": []},
+                {"AllocationId": "eipalloc-associated", "AssociationId": "eipassoc-123", "Tags": []},
+            ]}],
+        }
+
+        def paginator(operation):
+            mocked = Mock()
+            mocked.paginate.return_value = pages[operation]
+            return mocked
+
+        with patch.dict(os.environ, {
+            "UNATTACHED_VOLUME_MIN_AGE_DAYS": "30",
+            "SNAPSHOT_RETENTION_DAYS": "30",
+            "MONTHLY_EBS_VOLUME_USD_PER_GB": "0.08",
+            "MONTHLY_EBS_SNAPSHOT_USD_PER_GB": "0.05",
+            "MONTHLY_ELASTIC_IP_USD": "3.60",
+        }), patch.object(handler.ec2, "get_paginator", side_effect=paginator):
+            candidates = handler._discover_candidates()
+
+        candidate_ids = {candidate["id"] for candidate in candidates}
+        self.assertEqual(candidate_ids, {"vol-old", "snap-old", "eipalloc-free"})
+
+    def test_lambda_dry_run_audits_simulation_without_deleting(self):
+        candidate = {
+            "id": "vol-123",
+            "type": "EBS_VOLUME",
+            "action": "DELETE_VOLUME",
+            "tags": [],
+            "savings": 0.8,
+            "details": {"size_gb": 10},
+        }
+        table = Mock()
+        table.get_item.return_value = {"Item": {"realized_monthly_savings_usd": 0}}
+        dynamodb = Mock()
+        dynamodb.Table.return_value = table
+
+        with patch.dict(os.environ, {"AUDIT_TABLE_NAME": "audit", "DRY_RUN": "true"}), \
+                patch.object(handler, "dynamodb", dynamodb), \
+                patch.object(handler, "_discover_candidates", return_value=[candidate]), \
+                patch.object(handler, "_send_report") as send_report, \
+                patch.object(handler.ec2, "delete_volume") as delete_volume:
+            result = handler.lambda_handler({}, None)
+
+        self.assertEqual(result["statusCode"], 200)
+        table.put_item.assert_called_once()
+        audited_item = table.put_item.call_args.kwargs["Item"]
+        self.assertEqual(audited_item["status"], "SIMULATED")
+        self.assertIn("expires_at", audited_item)
+        delete_volume.assert_not_called()
+        send_report.assert_called_once()
+        report = send_report.call_args.args[0]
+        self.assertEqual(report["simulated"], 1)
+        self.assertEqual(report["deleted"], 0)
+        self.assertEqual(report["realized_monthly_savings"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
