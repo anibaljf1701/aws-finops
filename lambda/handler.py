@@ -40,7 +40,10 @@ def _audit(table, resource_key, resource_type, action, status, savings, details)
         "resource_type": resource_type,
         "action": action,
         "status": status,
-        "estimated_monthly_savings_usd": Decimal(str(round(savings, 4))),
+        "estimated_monthly_savings_usd": (
+            Decimal(str(round(savings, 4))) if savings is not None else None
+        ),
+        "savings_estimate_status": "ESTIMATED" if savings is not None else "NOT_QUANTIFIED",
         "details": json.dumps(details, default=str),
         "created_at": now.isoformat(),
         "expires_at": int(time.time()) + ttl_days * 86400,
@@ -76,7 +79,6 @@ def _discover_candidates():
     volume_age = timedelta(days=_env_float("UNATTACHED_VOLUME_MIN_AGE_DAYS", 30))
     snapshot_age = timedelta(days=_env_float("SNAPSHOT_RETENTION_DAYS", 30))
     volume_rate = _env_float("MONTHLY_EBS_VOLUME_USD_PER_GB", 0.08)
-    snapshot_rate = _env_float("MONTHLY_EBS_SNAPSHOT_USD_PER_GB", 0.05)
     eip_monthly = _env_float("MONTHLY_ELASTIC_IP_USD", 3.60)
     candidates = []
 
@@ -100,16 +102,14 @@ def _discover_candidates():
         for snapshot in page.get("Snapshots", []):
             if now - snapshot["StartTime"] < snapshot_age or snapshot["SnapshotId"] in ami_snapshot_ids:
                 continue
-            stored_gb = snapshot.get("FullSnapshotSizeInBytes", 0) / (1024 ** 3)
             candidates.append({
                 "id": snapshot["SnapshotId"],
                 "type": "EBS_SNAPSHOT",
                 "action": "DELETE_SNAPSHOT",
                 "tags": snapshot.get("Tags", []),
-                "savings": stored_gb * snapshot_rate,
+                "savings": None,
                 "details": {
                     "full_snapshot_size_bytes": snapshot.get("FullSnapshotSizeInBytes"),
-                    "estimated_gb": stored_gb,
                     "start_time": snapshot["StartTime"],
                 },
             })
@@ -168,9 +168,10 @@ def _send_report(report):
         f"Acciones simuladas: {report['simulated']}\n"
         f"Acciones ejecutadas: {report['deleted']}\n"
         f"Acciones fallidas: {report['failed']}\n"
-        f"Ahorro mensual potencial detectado: USD {report['potential_monthly_savings']:.2f}\n"
-        f"Ahorro mensual realizado en esta ejecucion: USD {report['realized_monthly_savings']:.2f}\n"
-        f"Ahorro mensual realizado acumulado: USD {report['lifetime_realized_monthly_savings']:.2f}\n\n"
+        f"Ahorro mensual potencial cuantificado: USD {report['potential_monthly_savings']:.2f}\n"
+        f"Recursos sin ahorro cuantificado: {report['unquantified_savings_resources']}\n"
+        f"Ahorro mensual estimado de acciones ejecutadas: USD {report['realized_monthly_savings']:.2f}\n"
+        f"Ahorro mensual estimado acumulado: USD {report['lifetime_realized_monthly_savings']:.2f}\n\n"
         "Detalle por recurso:\n"
         + ("\n".join(report["lines"]) if report["lines"] else "No se detectaron recursos elegibles.")
     )
@@ -200,6 +201,7 @@ def lambda_handler(event, context):
         "deleted": 0,
         "failed": 0,
         "potential_monthly_savings": 0.0,
+        "unquantified_savings_resources": 0,
         "realized_monthly_savings": 0.0,
         "lifetime_realized_monthly_savings": 0.0,
         "lines": [],
@@ -207,7 +209,10 @@ def lambda_handler(event, context):
 
     for candidate in _discover_candidates():
         report["detected"] += 1
-        report["potential_monthly_savings"] += candidate["savings"]
+        if candidate["savings"] is None:
+            report["unquantified_savings_resources"] += 1
+        else:
+            report["potential_monthly_savings"] += candidate["savings"]
         status = "OPTED_OUT" if _opted_out(candidate["tags"]) else None
         try:
             if status is None:
@@ -216,12 +221,20 @@ def lambda_handler(event, context):
                     report["simulated"] += 1
                 elif status == "DELETED":
                     report["deleted"] += 1
-                    report["realized_monthly_savings"] += candidate["savings"]
+                    if candidate["savings"] is not None:
+                        report["realized_monthly_savings"] += candidate["savings"]
             else:
                 report["lines"].append(f"{candidate['type']} {candidate['id']}: excluido por opt-out")
             _audit(table, candidate["id"], candidate["type"], candidate["action"], status, candidate["savings"], candidate["details"])
             if status != "OPTED_OUT":
-                report["lines"].append(f"{candidate['type']} {candidate['id']}: {status}, USD {candidate['savings']:.2f}/mes")
+                if candidate["savings"] is None:
+                    report["lines"].append(
+                        f"{candidate['type']} {candidate['id']}: {status}, ahorro mensual no cuantificado"
+                    )
+                else:
+                    report["lines"].append(
+                        f"{candidate['type']} {candidate['id']}: {status}, USD {candidate['savings']:.2f}/mes"
+                    )
         except ClientError as error:
             report["failed"] += 1
             _audit(table, candidate["id"], candidate["type"], candidate["action"], "FAILED", candidate["savings"], {**candidate["details"], "error": str(error)})

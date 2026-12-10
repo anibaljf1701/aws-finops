@@ -124,12 +124,6 @@ variable "monthly_ebs_volume_usd_per_gb" {
   default     = 0.08
 }
 
-variable "monthly_ebs_snapshot_usd_per_gb" {
-  description = "Regional price estimate in USD per GB-month for EBS snapshots."
-  type        = number
-  default     = 0.05
-}
-
 variable "monthly_elastic_ip_usd" {
   description = "Estimated monthly USD cost for one unassociated public IPv4 address."
   type        = number

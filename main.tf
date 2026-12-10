@@ -55,22 +55,21 @@ resource "aws_lambda_function" "janitor" {
 
   environment {
     variables = {
-      AUDIT_TABLE_NAME                = aws_dynamodb_table.audit.name
-      AUDIT_TTL_DAYS                  = tostring(var.audit_ttl_days)
-      DRY_RUN                         = tostring(var.dry_run)
-      OPT_OUT_TAG_KEY                 = var.opt_out_tag_key
-      OPT_OUT_TAG_VALUE               = var.opt_out_tag_value
-      UNATTACHED_VOLUME_MIN_AGE_DAYS  = tostring(var.unattached_volume_min_age_days)
-      SNAPSHOT_RETENTION_DAYS         = tostring(var.snapshot_retention_days)
-      MONTHLY_EBS_VOLUME_USD_PER_GB   = tostring(var.monthly_ebs_volume_usd_per_gb)
-      MONTHLY_EBS_SNAPSHOT_USD_PER_GB = tostring(var.monthly_ebs_snapshot_usd_per_gb)
-      MONTHLY_ELASTIC_IP_USD          = tostring(var.monthly_elastic_ip_usd)
-      SMTP_SECRET_ARN                 = var.smtp_secret_arn
-      SMTP_HOST                       = var.smtp_host
-      SMTP_PORT                       = tostring(var.smtp_port)
-      SMTP_USE_STARTTLS               = tostring(var.smtp_use_starttls)
-      SMTP_FROM                       = var.smtp_from
-      SMTP_RECIPIENTS                 = join(",", var.smtp_recipients)
+      AUDIT_TABLE_NAME               = aws_dynamodb_table.audit.name
+      AUDIT_TTL_DAYS                 = tostring(var.audit_ttl_days)
+      DRY_RUN                        = tostring(var.dry_run)
+      OPT_OUT_TAG_KEY                = var.opt_out_tag_key
+      OPT_OUT_TAG_VALUE              = var.opt_out_tag_value
+      UNATTACHED_VOLUME_MIN_AGE_DAYS = tostring(var.unattached_volume_min_age_days)
+      SNAPSHOT_RETENTION_DAYS        = tostring(var.snapshot_retention_days)
+      MONTHLY_EBS_VOLUME_USD_PER_GB  = tostring(var.monthly_ebs_volume_usd_per_gb)
+      MONTHLY_ELASTIC_IP_USD         = tostring(var.monthly_elastic_ip_usd)
+      SMTP_SECRET_ARN                = var.smtp_secret_arn
+      SMTP_HOST                      = var.smtp_host
+      SMTP_PORT                      = tostring(var.smtp_port)
+      SMTP_USE_STARTTLS              = tostring(var.smtp_use_starttls)
+      SMTP_FROM                      = var.smtp_from
+      SMTP_RECIPIENTS                = join(",", var.smtp_recipients)
     }
   }
 

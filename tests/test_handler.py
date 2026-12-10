@@ -75,7 +75,6 @@ class HandlerTests(unittest.TestCase):
             "UNATTACHED_VOLUME_MIN_AGE_DAYS": "30",
             "SNAPSHOT_RETENTION_DAYS": "30",
             "MONTHLY_EBS_VOLUME_USD_PER_GB": "0.08",
-            "MONTHLY_EBS_SNAPSHOT_USD_PER_GB": "0.05",
             "MONTHLY_ELASTIC_IP_USD": "3.60",
         }), patch.object(handler.ec2, "get_paginator", side_effect=paginator):
             candidates = handler._discover_candidates()
@@ -83,8 +82,10 @@ class HandlerTests(unittest.TestCase):
         candidate_ids = {candidate["id"] for candidate in candidates}
         self.assertEqual(candidate_ids, {"vol-old", "snap-old", "eipalloc-free"})
         snapshot_candidate = next(candidate for candidate in candidates if candidate["id"] == "snap-old")
-        self.assertAlmostEqual(snapshot_candidate["savings"], 0.1)
-        self.assertEqual(snapshot_candidate["details"]["estimated_gb"], 2)
+        self.assertIsNone(snapshot_candidate["savings"])
+        self.assertEqual(
+            snapshot_candidate["details"]["full_snapshot_size_bytes"], 2 * (1024 ** 3)
+        )
 
     def test_lambda_dry_run_audits_simulation_without_deleting(self):
         candidate = {
@@ -95,6 +96,14 @@ class HandlerTests(unittest.TestCase):
             "savings": 0.8,
             "details": {"size_gb": 10},
         }
+        snapshot_candidate = {
+            "id": "snap-123",
+            "type": "EBS_SNAPSHOT",
+            "action": "DELETE_SNAPSHOT",
+            "tags": [],
+            "savings": None,
+            "details": {"full_snapshot_size_bytes": 2 * (1024 ** 3)},
+        }
         table = Mock()
         table.get_item.return_value = {"Item": {"realized_monthly_savings_usd": 0}}
         dynamodb = Mock()
@@ -102,21 +111,57 @@ class HandlerTests(unittest.TestCase):
 
         with patch.dict(os.environ, {"AUDIT_TABLE_NAME": "audit", "DRY_RUN": "true"}), \
                 patch.object(handler, "dynamodb", dynamodb), \
-                patch.object(handler, "_discover_candidates", return_value=[candidate]), \
+                patch.object(handler, "_discover_candidates", return_value=[candidate, snapshot_candidate]), \
                 patch.object(handler, "_send_report") as send_report, \
                 patch.object(handler.ec2, "delete_volume") as delete_volume:
             result = handler.lambda_handler({}, None)
 
         self.assertEqual(result["statusCode"], 200)
-        table.put_item.assert_called_once()
-        audited_item = table.put_item.call_args.kwargs["Item"]
+        self.assertEqual(table.put_item.call_count, 2)
+        audit_items = [call.kwargs["Item"] for call in table.put_item.call_args_list]
+        audited_item = next(item for item in audit_items if item["resource_key"] == "vol-123")
+        snapshot_audit = next(item for item in audit_items if item["resource_key"] == "snap-123")
         self.assertEqual(audited_item["status"], "SIMULATED")
         self.assertIn("expires_at", audited_item)
+        self.assertIsNone(snapshot_audit["estimated_monthly_savings_usd"])
+        self.assertEqual(snapshot_audit["savings_estimate_status"], "NOT_QUANTIFIED")
         delete_volume.assert_not_called()
         send_report.assert_called_once()
         report = send_report.call_args.args[0]
-        self.assertEqual(report["simulated"], 1)
+        self.assertEqual(report["simulated"], 2)
+        self.assertEqual(report["unquantified_savings_resources"], 1)
+        self.assertAlmostEqual(report["potential_monthly_savings"], 0.8)
         self.assertEqual(report["deleted"], 0)
+        self.assertEqual(report["realized_monthly_savings"], 0.0)
+
+    def test_lambda_deletes_unquantified_snapshot_without_adding_savings(self):
+        candidate = {
+            "id": "snap-123",
+            "type": "EBS_SNAPSHOT",
+            "action": "DELETE_SNAPSHOT",
+            "tags": [],
+            "savings": None,
+            "details": {"full_snapshot_size_bytes": 2 * (1024 ** 3)},
+        }
+        table = Mock()
+        table.get_item.return_value = {}
+        dynamodb = Mock()
+        dynamodb.Table.return_value = table
+
+        with patch.dict(os.environ, {"AUDIT_TABLE_NAME": "audit", "DRY_RUN": "false"}), \
+                patch.object(handler, "dynamodb", dynamodb), \
+                patch.object(handler, "_discover_candidates", return_value=[candidate]), \
+                patch.object(handler, "_send_report") as send_report, \
+                patch.object(handler.ec2, "delete_snapshot") as delete_snapshot, \
+                patch.object(handler, "_record_realized_savings") as record_savings:
+            result = handler.lambda_handler({}, None)
+
+        self.assertEqual(result["statusCode"], 200)
+        delete_snapshot.assert_called_once_with(SnapshotId="snap-123")
+        record_savings.assert_not_called()
+        report = send_report.call_args.args[0]
+        self.assertEqual(report["deleted"], 1)
+        self.assertEqual(report["unquantified_savings_resources"], 1)
         self.assertEqual(report["realized_monthly_savings"], 0.0)
 
     def test_smtp_starttls_is_started_before_authentication(self):
@@ -136,7 +181,9 @@ class HandlerTests(unittest.TestCase):
                 patch.object(handler.ssl, "create_default_context") as tls_context:
             handler._send_report({"run_date": "now", "dry_run": True, "detected": 0,
                                   "simulated": 0, "deleted": 0, "failed": 0,
-                                  "potential_monthly_savings": 0, "realized_monthly_savings": 0,
+                                  "potential_monthly_savings": 0,
+                                  "unquantified_savings_resources": 0,
+                                  "realized_monthly_savings": 0,
                                   "lifetime_realized_monthly_savings": 0, "lines": []})
 
         self.assertLess(
@@ -163,7 +210,9 @@ class HandlerTests(unittest.TestCase):
                 patch.object(handler.ssl, "create_default_context") as tls_context:
             handler._send_report({"run_date": "now", "dry_run": True, "detected": 0,
                                   "simulated": 0, "deleted": 0, "failed": 0,
-                                  "potential_monthly_savings": 0, "realized_monthly_savings": 0,
+                                  "potential_monthly_savings": 0,
+                                  "unquantified_savings_resources": 0,
+                                  "realized_monthly_savings": 0,
                                   "lifetime_realized_monthly_savings": 0, "lines": []})
 
         server.login.assert_called_once_with("user", "password")

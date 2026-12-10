@@ -17,5 +17,4 @@ opt_out_tag_value              = "true"
 
 # Adjust these estimates for the deployment region and current pricing.
 monthly_ebs_volume_usd_per_gb   = 0.08
-monthly_ebs_snapshot_usd_per_gb = 0.05
 monthly_elastic_ip_usd          = 3.60
